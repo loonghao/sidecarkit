@@ -12,7 +12,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.2.2"
+version = "0.2.3"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -22,7 +22,7 @@ documentation = "https://docs.rs/sidecarkit"
 authors = ["Hal <hal.long@outlook.com>"]
 
 [workspace.dependencies]
-sidecarkit = { version = "0.2.2", path = "crates/sidecarkit" }
+sidecarkit = { version = "0.2.3", path = "crates/sidecarkit" }
 ipckit = "0.1.14"
 semver = { version = "1.0", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }

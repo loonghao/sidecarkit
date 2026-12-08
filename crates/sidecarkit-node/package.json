@@ -1,6 +1,6 @@
 {
   "name": "@loonghao/sidecarkit",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Cross-platform local sidecar/daemon lifecycle SDK built on ipckit (Node.js / TypeScript bindings).",
   "main": "index.js",
   "types": "index.d.ts",
