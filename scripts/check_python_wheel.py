@@ -34,6 +34,18 @@ def check(path: Path) -> None:
             "sidecarkit/_sidecarkit_ffi.dylib",
         ):
             raise AssertionError("Expected exactly one bundled C ABI library")
+        if libraries[0].endswith(".dylib"):
+            header = archive.read(libraries[0])[:8]
+            if header[:4] != b"\xcf\xfa\xed\xfe":
+                raise AssertionError("Expected a native 64-bit Mach-O library")
+            architecture = {
+                0x01000007: "x86_64",
+                0x0100000C: "arm64",
+            }.get(int.from_bytes(header[4:8], "little"))
+            if architecture is None or not path.name.endswith(
+                "_" + architecture + ".whl"
+            ):
+                raise AssertionError("macOS wheel tag must match its native library")
         if metadata.get_all("Requires-Dist"):
             raise AssertionError("Python runtime must use only the standard library")
         for name in archive.namelist():
