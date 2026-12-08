@@ -1,0 +1,275 @@
+//! Control-plane IPC transport backed by `ipckit` (`LocalFrameStream` / `LocalFrameListener`).
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use crate::error::{Result, SidecarError};
+use crate::identity::{
+    AdminCommand, AdminReply, PeerIdentity, ShutdownReason, MAX_CONTROL_FRAME_BYTES,
+};
+
+/// Client-side control transport abstraction so election logic works over real
+/// `ipckit` pipes/sockets AND deterministic in-memory mocks in `testkit`.
+pub trait ControlTransport: Send + Sync {
+    /// Probe a running peer at `control_endpoint` and return its [`PeerIdentity`].
+    fn probe(&self, control_endpoint: &str, timeout: Duration) -> Option<PeerIdentity>;
+
+    /// Request graceful shutdown of the peer at `control_endpoint`.
+    fn request_shutdown(
+        &self,
+        control_endpoint: &str,
+        reason: ShutdownReason,
+        drain_timeout: Duration,
+        io_timeout: Duration,
+    ) -> Result<bool>;
+}
+
+/// Real OS control transport backed by [`ipckit::LocalFrameStream`].
+#[derive(Debug, Default)]
+pub struct IpcKitControlTransport {
+    next_token: AtomicU64,
+}
+
+impl IpcKitControlTransport {
+    pub fn new() -> Self {
+        Self {
+            next_token: AtomicU64::new(1),
+        }
+    }
+
+    fn alloc_token(&self) -> u64 {
+        self.next_token.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn roundtrip(
+        &self,
+        control_endpoint: &str,
+        cmd: &AdminCommand,
+        timeout: Duration,
+    ) -> Result<AdminReply> {
+        let mut stream = ipckit::LocalFrameStream::connect(control_endpoint)
+            .map_err(|e| SidecarError::Transport(e.to_string()))?;
+        let frame = cmd.to_jsonl()?;
+        stream
+            .write_all_timeout(frame.as_bytes(), timeout.max(Duration::from_millis(50)))
+            .map_err(|e| SidecarError::Transport(e.to_string()))?;
+        let line = stream
+            .read_line_timeout(timeout, MAX_CONTROL_FRAME_BYTES)
+            .map_err(|e| SidecarError::Transport(e.to_string()))?
+            .ok_or_else(|| SidecarError::Transport("control peer closed without reply".into()))?;
+        AdminReply::from_jsonl(&line)
+    }
+}
+
+impl ControlTransport for IpcKitControlTransport {
+    fn probe(&self, control_endpoint: &str, timeout: Duration) -> Option<PeerIdentity> {
+        let token = self.alloc_token();
+        match self.roundtrip(control_endpoint, &AdminCommand::Identity { token }, timeout) {
+            Ok(AdminReply::Identity { token: t, identity }) if t == token => Some(identity),
+            _ => None,
+        }
+    }
+
+    fn request_shutdown(
+        &self,
+        control_endpoint: &str,
+        reason: ShutdownReason,
+        drain_timeout: Duration,
+        io_timeout: Duration,
+    ) -> Result<bool> {
+        let token = self.alloc_token();
+        let cmd = AdminCommand::Shutdown {
+            token,
+            reason,
+            drain_timeout_ms: drain_timeout.as_millis() as u64,
+        };
+        match self.roundtrip(control_endpoint, &cmd, io_timeout)? {
+            AdminReply::ShutdownAck {
+                token: t, accepted, ..
+            } if t == token => Ok(accepted),
+            AdminReply::Error { message, .. } => Err(SidecarError::Transport(message)),
+            other => Err(SidecarError::Transport(format!(
+                "unexpected reply to shutdown: {other:?}"
+            ))),
+        }
+    }
+}
+
+/// Shared shutdown signal observed by the host daemon loop.
+#[derive(Debug, Clone)]
+pub struct ShutdownSignal {
+    triggered: Arc<AtomicBool>,
+    reason: Arc<Mutex<Option<ShutdownReason>>>,
+}
+
+impl Default for ShutdownSignal {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ShutdownSignal {
+    pub fn new() -> Self {
+        Self {
+            triggered: Arc::new(AtomicBool::new(false)),
+            reason: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Returns `true` once a shutdown request (eviction, admin stop, etc.) has arrived.
+    #[inline]
+    pub fn is_triggered(&self) -> bool {
+        self.triggered.load(Ordering::Acquire)
+    }
+
+    /// Returns the recorded [`ShutdownReason`], if triggered.
+    pub fn reason(&self) -> Option<ShutdownReason> {
+        self.reason.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// Recommended process exit code for the recorded shutdown reason.
+    ///
+    /// Returns [`crate::EXIT_EVICTED`] (`42`) when evicted by a newer version or
+    /// dev takeover so the Guardian does NOT resurrect the old daemon.
+    pub fn recommended_exit_code(&self) -> i32 {
+        match self.reason() {
+            Some(ShutdownReason::EvictedByNewer { .. } | ShutdownReason::DevTakeover { .. }) => {
+                crate::identity::EXIT_EVICTED
+            }
+            _ => 0,
+        }
+    }
+
+    /// Programmatically trigger shutdown with `reason`.
+    pub fn trigger(&self, reason: ShutdownReason) {
+        if let Ok(mut guard) = self.reason.lock() {
+            if guard.is_none() {
+                *guard = Some(reason);
+            }
+        }
+        self.triggered.store(true, Ordering::Release);
+    }
+}
+
+/// Lightweight background control-plane server bound on `control_endpoint`
+/// via [`ipckit::LocalFrameListener`].
+///
+/// Automatically answers `Ping`, `Identity`, and `Shutdown` commands without
+/// requiring any async runtime in the host daemon.
+pub struct ControlServer {
+    endpoint: String,
+    stop: Arc<AtomicBool>,
+    shutdown_signal: ShutdownSignal,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl ControlServer {
+    /// Bind `control_endpoint` and start serving admin frames on a background thread.
+    pub fn start(
+        control_endpoint: impl Into<String>,
+        identity: PeerIdentity,
+        shutdown_signal: ShutdownSignal,
+    ) -> Result<Self> {
+        let endpoint = control_endpoint.into();
+        #[cfg(not(windows))]
+        {
+            let p = std::path::Path::new(&endpoint);
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::remove_file(p);
+        }
+
+        let listener = ipckit::LocalFrameListener::bind(&endpoint)
+            .map_err(|e| SidecarError::Transport(format!("bind {endpoint}: {e}")))?;
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let sig_bg = shutdown_signal.clone();
+        let ep_bg = endpoint.clone();
+
+        let handle = thread::Builder::new()
+            .name(format!("sidecarkit-ctl-{}", identity.service))
+            .spawn(move || {
+                while !stop_bg.load(Ordering::Acquire) {
+                    let mut stream = match listener.accept_timeout(Duration::from_millis(80)) {
+                        Ok(s) => s,
+                        Err(_) => continue,
+                    };
+                    let Ok(Some(line)) = stream
+                        .read_line_timeout(Duration::from_millis(500), MAX_CONTROL_FRAME_BYTES)
+                    else {
+                        continue;
+                    };
+                    let reply = match AdminCommand::from_jsonl(&line) {
+                        Ok(AdminCommand::Ping { token } | AdminCommand::Identity { token }) => {
+                            AdminReply::Identity {
+                                token,
+                                identity: identity.clone(),
+                            }
+                        }
+                        Ok(AdminCommand::Shutdown { token, reason, .. }) => {
+                            sig_bg.trigger(reason);
+                            stop_bg.store(true, Ordering::Release);
+                            AdminReply::ShutdownAck {
+                                token,
+                                accepted: true,
+                                message: Some("shutdown accepted".into()),
+                            }
+                        }
+                        Err(err) => AdminReply::Error {
+                            token: 0,
+                            message: err.to_string(),
+                        },
+                    };
+                    if let Ok(frame) = reply.to_jsonl() {
+                        let _ =
+                            stream.write_all_timeout(frame.as_bytes(), Duration::from_millis(250));
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = std::fs::remove_file(&ep_bg);
+                }
+                let _ = ep_bg;
+            })
+            .map_err(SidecarError::Io)?;
+
+        Ok(Self {
+            endpoint,
+            stop,
+            shutdown_signal,
+            handle: Some(handle),
+        })
+    }
+
+    /// Control endpoint string this server is bound to.
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    /// Clone of the [`ShutdownSignal`] triggered when a peer sends `Shutdown`.
+    pub fn shutdown_signal(&self) -> ShutdownSignal {
+        self.shutdown_signal.clone()
+    }
+
+    /// Stop the control server and join its listener thread.
+    pub fn stop(mut self) {
+        self.stop_inner();
+    }
+
+    fn stop_inner(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for ControlServer {
+    fn drop(&mut self) {
+        self.stop_inner();
+    }
+}
