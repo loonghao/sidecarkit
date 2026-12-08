@@ -78,8 +78,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build & test Python bindings
         run: |
+          python -m venv .venv
+          source .venv/bin/activate
           python -m pip install --upgrade pip maturin
-          maturin develop --manifest-path crates/sidecarkit-py/Cargo.toml
+          maturin develop
           python -m unittest discover -s python/tests -v
 
   node:
