@@ -47,6 +47,13 @@ impl InstanceLockGuard {
 
 impl Drop for InstanceLockGuard {
     fn drop(&mut self) {
+        #[cfg(not(windows))]
+        {
+            // Explicitly unlock the kernel open file description (`flock(LOCK_UN)`)
+            // immediately so a concurrent thread mid-`fork()` before `execve` (`O_CLOEXEC`)
+            // never prolongs the advisory lock.
+            let _ = self._file.unlock();
+        }
         for path in &self.cleanup_paths {
             let _ = fs::remove_file(path);
         }
@@ -59,6 +66,15 @@ impl Drop for InstanceLockGuard {
 pub struct SpawnLockGuard {
     _file: File,
     pub path: PathBuf,
+}
+
+impl Drop for SpawnLockGuard {
+    fn drop(&mut self) {
+        #[cfg(not(windows))]
+        {
+            let _ = self._file.unlock();
+        }
+    }
 }
 
 /// Attempt to open and exclusively lock `path` without blocking.
