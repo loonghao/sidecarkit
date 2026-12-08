@@ -8,7 +8,9 @@ from pathlib import Path
 
 
 suffix = {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".so")
-library_path = Path(__file__).with_name("_native" + suffix)
+# Keep the library name distinct from Python modules: Unix imports prefer .so
+# over .py and would otherwise treat the C ABI as a CPython extension.
+library_path = Path(__file__).with_name("_sidecarkit_ffi" + suffix)
 library = ctypes.CDLL(str(library_path))
 pointer = ctypes.c_void_p
 text = ctypes.c_char_p
