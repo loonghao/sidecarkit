@@ -19,7 +19,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::identity::ShutdownReason;
-use crate::transport::ShutdownSignal;
+use crate::transport::{ShutdownFuture, ShutdownSignal};
 
 /// Check whether OS process `pid` is currently alive.
 ///
@@ -236,6 +236,110 @@ impl OwnerWatchdog {
 impl Drop for OwnerWatchdog {
     fn drop(&mut self) {
         self.cancel_inner();
+    }
+}
+
+fn env_flag_truthy(key: &str) -> bool {
+    std::env::var(key)
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+type ParentExitHook = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+/// High-level parent-process watchdog returned by [`watch_parent`].
+///
+/// Automatically resolves the current parent PID and respects
+/// `{ENV_PREFIX}_DISABLE_OWNER_WATCHDOG=1` and `SIDECARKIT_DISABLE_OWNER_WATCHDOG=1`.
+/// Dropping this handle cancels the background watcher thread cleanly.
+pub struct ParentWatch {
+    signal: ShutdownSignal,
+    exit_hook: ParentExitHook,
+    watchdog: Option<OwnerWatchdog>,
+}
+
+impl ParentWatch {
+    /// Returns `true` if a parent PID is actively being watched.
+    pub fn is_active(&self) -> bool {
+        self.watchdog.is_some()
+    }
+
+    /// Returns `true` once the watched parent process has exited.
+    pub fn is_exited(&self) -> bool {
+        self.signal.is_triggered()
+    }
+
+    /// Underlying [`ShutdownSignal`] triggered when the parent exits.
+    pub fn signal(&self) -> ShutdownSignal {
+        self.signal.clone()
+    }
+
+    /// Async `Future` that resolves once the watched parent exits.
+    ///
+    /// If the watch is inactive (disabled via env or no parent PID), this future
+    /// remains pending forever so it is safe to use unconditionally in `tokio::select!`.
+    pub fn exited(&self) -> ShutdownFuture {
+        self.signal.wait()
+    }
+
+    /// Register a one-shot callback invoked on the watchdog thread when the parent dies.
+    pub fn on_exit<F>(self, f: F) -> Self
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        if self.signal.is_triggered() {
+            f();
+            return self;
+        }
+        if let Ok(mut guard) = self.exit_hook.lock() {
+            *guard = Some(Box::new(f));
+        }
+        self
+    }
+
+    /// Automatically call `std::process::exit(exit_code)` when the parent process dies.
+    pub fn exit_on_death(self, exit_code: i32) -> Self {
+        self.on_exit(move || std::process::exit(exit_code))
+    }
+}
+
+/// One-line anti-orphan guard: watches the current process's parent PID and
+/// fires [`ParentWatch::exited`] as soon as the parent exits.
+///
+/// Respects `{env_prefix}_DISABLE_OWNER_WATCHDOG=1` (when `env_prefix` is non-empty)
+/// and `SIDECARKIT_DISABLE_OWNER_WATCHDOG=1`.
+pub fn watch_parent(env_prefix: &str) -> ParentWatch {
+    let signal = ShutdownSignal::new();
+    let exit_hook: ParentExitHook = Arc::new(Mutex::new(None));
+
+    let disabled = env_flag_truthy("SIDECARKIT_DISABLE_OWNER_WATCHDOG")
+        || (!env_prefix.trim().is_empty()
+            && env_flag_truthy(&format!("{}_DISABLE_OWNER_WATCHDOG", env_prefix.trim())));
+
+    let watchdog = if disabled {
+        None
+    } else {
+        current_parent_pid().map(|ppid| {
+            let hook = Arc::clone(&exit_hook);
+            OwnerWatchdog::watch_pid_with_callback(
+                ppid,
+                signal.clone(),
+                Duration::from_millis(200),
+                Some(Box::new(move |_| {
+                    if let Ok(mut guard) = hook.lock() {
+                        if let Some(cb) = guard.take() {
+                            cb();
+                        }
+                    }
+                })),
+            )
+        })
+    };
+
+    ParentWatch {
+        signal,
+        exit_hook,
+        watchdog,
     }
 }
 

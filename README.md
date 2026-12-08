@@ -26,34 +26,33 @@ Designed as a zero-async-runtime, zero-business-coupling foundation for local de
 | **Node.js / TS** | `crates/sidecarkit-node` | `napi-rs` native addon (`@loonghao/sidecarkit`) |
 | **Go** | `bindings/go` | Zero-cgo pure-Go wire-compatible SDK (`go get github.com/loonghao/sidecarkit/bindings/go`) |
 
-## Quick Start (Rust)
+## Quick Start (Rust — 1–3 Line Ergonomic API)
 
 ```rust
-use sidecarkit::{
-    evaluate_suppression, BootstrapOutcome, ElectionPolicy, ServiceSpec, SidecarRuntime,
-};
+use std::time::Duration;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if evaluate_suppression(Some("DCC_BUDDY")).is_suppressed() {
-        return Ok(());
-    }
-
-    let spec = ServiceSpec::parse("dcc-buddy", "0.3.0", 2)?
-        .with_protocol_minor(1)
-        .with_capabilities(["overlay", "yield-overlay"]);
-
-    match SidecarRuntime::start(spec, &ElectionPolicy::default())? {
-        BootstrapOutcome::Running(rt) => {
-            while !rt.shutdown_signal().is_triggered() {
-                // Serve your application protocol on rt.layout().endpoint
-                break;
-            }
-            std::process::exit(rt.recommended_exit_code());
-        }
-        BootstrapOutcome::Adopted(_) | BootstrapOutcome::YieldToNewer(_) => {}
-    }
-    Ok(())
+// 1. Test / CI / headless auto-suppression (cached)
+if sidecarkit::is_suppressed("AGENT_BUDDY") {
+    return;
 }
+
+// 2. Anti-orphan parent watchdog (e.g. stdio MCP servers)
+let parent = sidecarkit::watch_parent("DCC_CUA"); // use `parent.exited().await` or `.exit_on_death(0)`
+
+// 3. Full daemon lifecycle: .old cleanup + lock + SemVer eviction + async shutdown + exit code
+let exit_code = sidecarkit::Sidecar::new("agent-buddy", env!("CARGO_PKG_VERSION"), 2)
+    .run_async(|ctx| async move {
+        tokio::select! {
+            _ = serve_app() => {}
+            _ = ctx.shutdown() => {}
+        }
+    })
+    .await;
+
+// 4. Guardian keepalive supervisor: backoff + circuit breaker + health probe + EXIT_EVICTED (42)
+let exit_code = sidecarkit::Guardian::supervise(&daemon_bin, ["--no-guardian"])
+    .health_check(Duration::from_secs(2), 3, || ping_ok())
+    .run();
 ```
 
 ## License

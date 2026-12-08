@@ -20,7 +20,7 @@ use crate::lock::acquire_spawn_lock;
 use crate::test_guard::{evaluate_suppression, SuppressionReport};
 use crate::transport::{ControlTransport, IpcKitControlTransport};
 
-/// Configuration for [`GuardianSupervisor`] restart backoff and circuit breaking.
+/// Configuration for [`Guardian`] restart backoff and circuit breaking.
 #[derive(Debug, Clone)]
 pub struct GuardianConfig {
     /// Initial delay before restarting after the first unexpected crash.
@@ -62,7 +62,7 @@ pub enum RestartDecision {
     Restart { delay: Duration, attempt: u32 },
 }
 
-/// Pure, deterministic state machine backing [`GuardianSupervisor`].
+/// Pure, deterministic state machine backing [`Guardian`].
 #[derive(Debug, Clone)]
 pub struct GuardianState {
     config: GuardianConfig,
@@ -132,55 +132,184 @@ impl GuardianState {
     }
 }
 
-/// Final reason why [`GuardianSupervisor::run_loop`] terminated.
+/// Final reason why [`Guardian::run_detailed`] terminated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GuardianStopReason {
     ChildExitedCleanly,
     EvictedByNewerVersion,
+    StoppedByCondition,
     ConfigError,
     CircuitBreakerTripped { rapid_restarts: usize },
 }
 
-/// Lightweight cross-platform keepalive supervisor that spawns and monitors a
-/// sidecar worker executable.
-pub struct GuardianSupervisor {
+struct HealthCheck {
+    interval: Duration,
+    max_missed: u32,
+    probe: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+/// Cross-platform keepalive supervisor that spawns and monitors a sidecar worker
+/// executable with exponential backoff, crash-loop circuit breaking, optional
+/// heartbeat probing, and `EXIT_EVICTED (42)` non-resurrection semantics.
+///
+/// ```rust,no_run
+/// use std::time::Duration;
+///
+/// let exit_code = sidecarkit::Guardian::supervise("/path/to/my-daemon", ["--no-guardian"])
+///     .health_check(Duration::from_secs(2), 3, || true)
+///     .run();
+/// ```
+pub struct Guardian {
     config: GuardianConfig,
     executable: std::path::PathBuf,
     args: Vec<String>,
+    startup_grace: Duration,
+    stop_when: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    health_check: Option<HealthCheck>,
 }
 
-impl GuardianSupervisor {
-    pub fn new(executable: impl Into<std::path::PathBuf>, args: Vec<String>) -> Self {
+impl Guardian {
+    /// Create a new [`Guardian`] supervising `executable` with `args`.
+    pub fn supervise<I, S>(executable: impl Into<std::path::PathBuf>, args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
         Self {
             config: GuardianConfig::default(),
             executable: executable.into(),
-            args,
+            args: args.into_iter().map(Into::into).collect(),
+            startup_grace: Duration::from_millis(350),
+            stop_when: None,
+            health_check: None,
         }
     }
 
-    pub fn with_config(mut self, config: GuardianConfig) -> Self {
+    /// Override backoff and circuit-breaker parameters.
+    pub fn config(mut self, config: GuardianConfig) -> Self {
         self.config = config;
         self
     }
 
-    /// Run the blocking supervision loop until the child exits cleanly, is evicted
-    /// by a newer version, or trips the crash circuit breaker.
-    pub fn run_loop(&self) -> Result<GuardianStopReason> {
+    /// Set the grace period after spawning before health checks begin (default `350ms`).
+    pub fn startup_grace(mut self, grace: Duration) -> Self {
+        self.startup_grace = grace;
+        self
+    }
+
+    /// Stop the guardian cleanly (`exit 0`) whenever `predicate()` returns `true`.
+    pub fn stop_when<F>(mut self, predicate: F) -> Self
+    where
+        F: Fn() -> bool + Send + Sync + 'static,
+    {
+        self.stop_when = Some(Box::new(predicate));
+        self
+    }
+
+    /// Enable periodic liveness probing.
+    ///
+    /// - Before spawning a worker, if `probe()` already returns `true`, the guardian
+    ///   waits `interval` without spawning a duplicate.
+    /// - While a worker is running, after `startup_grace`, `probe()` is called every
+    ///   `interval`; after `max_missed` consecutive failures the hung worker is killed
+    ///   and restarted under the backoff/circuit-breaker policy.
+    pub fn health_check<F>(mut self, interval: Duration, max_missed: u32, probe: F) -> Self
+    where
+        F: Fn() -> bool + Send + Sync + 'static,
+    {
+        self.health_check = Some(HealthCheck {
+            interval: interval.max(Duration::from_millis(25)),
+            max_missed: max_missed.max(1),
+            probe: Box::new(probe),
+        });
+        self
+    }
+
+    /// Run the blocking supervision loop and return a standard process exit code:
+    /// `0` on clean exit / eviction / stop condition, `EXIT_CONFIG_ERROR (78)` on
+    /// config error, and `1` on circuit-breaker trip or spawn error.
+    pub fn run(&self) -> i32 {
+        match self.run_detailed() {
+            Ok(
+                GuardianStopReason::ChildExitedCleanly
+                | GuardianStopReason::EvictedByNewerVersion
+                | GuardianStopReason::StoppedByCondition,
+            ) => 0,
+            Ok(GuardianStopReason::ConfigError) => EXIT_CONFIG_ERROR,
+            Ok(GuardianStopReason::CircuitBreakerTripped { rapid_restarts }) => {
+                tracing::error!(
+                    rapid_restarts,
+                    "guardian circuit breaker tripped; stopping supervisor"
+                );
+                1
+            }
+            Err(err) => {
+                tracing::error!("guardian supervisor error: {err}");
+                1
+            }
+        }
+    }
+
+    /// Run the blocking supervision loop and return the detailed [`GuardianStopReason`].
+    pub fn run_detailed(&self) -> Result<GuardianStopReason> {
         let mut state = GuardianState::new(self.config.clone());
         loop {
+            if self.stop_when.as_ref().is_some_and(|f| f()) {
+                return Ok(GuardianStopReason::StoppedByCondition);
+            }
+
+            if let Some(hc) = &self.health_check {
+                if (hc.probe)() {
+                    std::thread::sleep(hc.interval);
+                    continue;
+                }
+            }
+
             let started = Instant::now();
             let mut cmd = Command::new(&self.executable);
             cmd.args(&self.args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
-            configure_silent_command(&mut cmd);
+            configure_detached_silent_command(&mut cmd);
 
-            let mut child = cmd.spawn().map_err(SidecarError::Io)?;
-            let status = child.wait().map_err(SidecarError::Io)?;
+            let exit_code = match cmd.spawn() {
+                Ok(mut child) => {
+                    if let Some(hc) = &self.health_check {
+                        if !self.startup_grace.is_zero() {
+                            std::thread::sleep(self.startup_grace);
+                        }
+                        let mut missed: u32 = 0;
+                        loop {
+                            if let Ok(Some(status)) = child.try_wait() {
+                                break status.code();
+                            }
+                            if self.stop_when.as_ref().is_some_and(|f| f()) {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                                return Ok(GuardianStopReason::StoppedByCondition);
+                            }
+                            if (hc.probe)() {
+                                missed = 0;
+                            } else {
+                                missed += 1;
+                                if missed >= hc.max_missed {
+                                    let _ = child.kill();
+                                    let _ = child.wait();
+                                    break Some(1);
+                                }
+                            }
+                            std::thread::sleep(hc.interval);
+                        }
+                    } else {
+                        child.wait().map_err(SidecarError::Io)?.code()
+                    }
+                }
+                Err(_) => Some(1),
+            };
+
             let uptime = started.elapsed();
-
-            match state.on_child_exit(status.code(), uptime, Instant::now()) {
+            match state.on_child_exit(exit_code, uptime, Instant::now()) {
                 RestartDecision::StopClean => return Ok(GuardianStopReason::ChildExitedCleanly),
                 RestartDecision::StopEvicted => {
                     return Ok(GuardianStopReason::EvictedByNewerVersion);
@@ -300,16 +429,6 @@ pub fn spawn_detached_silent(executable: &Path, args: &[String]) -> Result<()> {
     cmd.spawn().map_err(SidecarError::Io)?;
     Ok(())
 }
-
-#[cfg(windows)]
-fn configure_silent_command(cmd: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-fn configure_silent_command(_cmd: &mut Command) {}
 
 #[cfg(windows)]
 fn configure_detached_silent_command(cmd: &mut Command) {

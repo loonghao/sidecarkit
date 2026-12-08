@@ -5,7 +5,8 @@
 //! flashing overlays on developer machines, while allowing explicit opt-in via
 //! `SIDECARKIT_MODE=force` or `{SERVICE_PREFIX}_MODE=force`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, OnceLock};
 
 /// Effective execution mode resolved for a sidecar client or auto-ensure hook.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,7 +233,50 @@ fn looks_like_rust_test_binary(exe_path: &str) -> bool {
     false
 }
 
-/// Evaluate suppression rules against the real process environment.
+fn suppression_cache() -> &'static Mutex<HashMap<String, SuppressionReport>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, SuppressionReport>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Cached one-line check: returns `true` when the sidecar for `env_prefix`
+/// (e.g. `"AGENT_BUDDY"`, `"DCC_CUA"`, or `""` for global-only) should act as a
+/// zero-cost no-op (CI, unit test runner, headless session, or explicit disable).
+#[inline]
+pub fn is_suppressed(env_prefix: &str) -> bool {
+    suppression_report(env_prefix).is_suppressed()
+}
+
+/// Cached one-line check: returns `true` when the caller is allowed to auto-spawn
+/// the sidecar daemon for `env_prefix`.
+#[inline]
+pub fn can_auto_spawn(env_prefix: &str) -> bool {
+    suppression_report(env_prefix).allow_auto_spawn
+}
+
+/// Cached [`SuppressionReport`] for `env_prefix` (`""` means global env vars only).
+pub fn suppression_report(env_prefix: &str) -> SuppressionReport {
+    let key = env_prefix.trim();
+    if let Ok(guard) = suppression_cache().lock() {
+        if let Some(report) = guard.get(key) {
+            return report.clone();
+        }
+    }
+    let prefix_opt = (!key.is_empty()).then_some(key);
+    let report = evaluate_suppression(prefix_opt);
+    if let Ok(mut guard) = suppression_cache().lock() {
+        guard.insert(key.to_owned(), report.clone());
+    }
+    report
+}
+
+/// Clear the process-wide cache populated by [`is_suppressed`] / [`suppression_report`].
+pub fn clear_suppression_cache() {
+    if let Ok(mut guard) = suppression_cache().lock() {
+        guard.clear();
+    }
+}
+
+/// Evaluate suppression rules against the real process environment (uncached).
 pub fn evaluate_suppression(env_prefix: Option<&str>) -> SuppressionReport {
     evaluate_suppression_with(env_prefix, &ProcessEnv)
 }
