@@ -2,6 +2,13 @@
 
 All notable changes to `sidecarkit` will be documented in this file.
 
+## [0.2.1](https://github.com/loonghao/sidecarkit/compare/v0.2.0...v0.2.1) (2026-12-08)
+
+
+### Features
+
+* **self-update:** add AutoUpdater, GitHub Releases resolver, post-swap verification with rollback, and live takeover ([#7](https://github.com/loonghao/sidecarkit/issues/7)) ([263225b](https://github.com/loonghao/sidecarkit/commit/263225b7023772e6b3c079ca61296c65d7d4046b))
+
 ## [0.2.0](https://github.com/loonghao/sidecarkit/compare/v0.1.0...v0.2.0) (2026-12-08)
 
 
