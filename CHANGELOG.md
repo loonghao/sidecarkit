@@ -2,6 +2,13 @@
 
 All notable changes to `sidecarkit` will be documented in this file.
 
+## [0.2.2](https://github.com/loonghao/sidecarkit/compare/v0.2.1...v0.2.2) (2026-12-08)
+
+
+### Features
+
+* **process-tree:** add ProcessTreeGuard, ManagedSidecarGroup, silent tree termination, and Wakeup IPC ([#9](https://github.com/loonghao/sidecarkit/issues/9)) ([2a88d90](https://github.com/loonghao/sidecarkit/commit/2a88d908dc9a5f1735715d4785e4ee70fd939034))
+
 ## [0.2.1](https://github.com/loonghao/sidecarkit/compare/v0.2.0...v0.2.1) (2026-12-08)
 
 
