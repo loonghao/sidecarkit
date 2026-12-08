@@ -88,6 +88,29 @@ pub unsafe extern "C" fn sidecarkit_resolve_layout_json(
     protocol_major: u32,
     runtime_dir: *const c_char,
 ) -> *mut c_char {
+    unsafe {
+        sidecarkit_resolve_layout_with_endpoint_json(
+            service,
+            version,
+            protocol_major,
+            runtime_dir,
+            std::ptr::null(),
+        )
+    }
+}
+
+/// Resolve a layout with an optional explicit endpoint, preserving the original ABI.
+///
+/// # Safety
+/// Required arguments must be valid NUL-terminated UTF-8 strings; optional ones may be null.
+#[no_mangle]
+pub unsafe extern "C" fn sidecarkit_resolve_layout_with_endpoint_json(
+    service: *const c_char,
+    version: *const c_char,
+    protocol_major: u32,
+    runtime_dir: *const c_char,
+    endpoint_override: *const c_char,
+) -> *mut c_char {
     let Some(svc) = (unsafe { cstr_opt(service) }) else {
         return into_c_string(json!({ "error": "invalid service" }).to_string());
     };
@@ -101,6 +124,11 @@ pub unsafe extern "C" fn sidecarkit_resolve_layout_json(
     if let Some(dir) = unsafe { cstr_opt(runtime_dir) } {
         if !dir.is_empty() {
             spec = spec.with_runtime_dir(dir);
+        }
+    }
+    if let Some(endpoint) = unsafe { cstr_opt(endpoint_override) } {
+        if !endpoint.is_empty() {
+            spec = spec.with_endpoint(endpoint);
         }
     }
     let layout = spec.layout();
@@ -366,6 +394,22 @@ pub unsafe extern "C" fn sidecarkit_rollback_update(
         Ok(()) => SIDECARKIT_OK,
         Err(_) => SIDECARKIT_ERR_RUNTIME,
     }
+}
+
+/// Compute a file's lowercase SHA-256 digest, returning JSON or a structured error.
+///
+/// # Safety
+/// `path` must be a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn sidecarkit_sha256_file_json(path: *const c_char) -> *mut c_char {
+    let Some(path) = (unsafe { cstr_opt(path) }) else {
+        return into_c_string(json!({"error": "invalid path"}).to_string());
+    };
+    let result = match sidecarkit::sha256_file(Path::new(path)) {
+        Ok(digest) => json!({"sha256": digest}),
+        Err(error) => json!({"error": error.to_string()}),
+    };
+    into_c_string(result.to_string())
 }
 
 #[cfg(test)]

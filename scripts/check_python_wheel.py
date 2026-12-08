@@ -1,4 +1,4 @@
-"""Check the shipped interpreter floor, stable ABI tag and Python 3.7 syntax."""
+"""Check the interpreter floor, C ABI payload and Python 3.7 syntax."""
 
 from __future__ import annotations
 
@@ -10,8 +10,10 @@ from pathlib import Path
 
 
 def check(path: Path) -> None:
-    if "-cp37-abi3-" not in path.name:
-        raise AssertionError("Expected a CPython 3.7 stable-ABI wheel: " + path.name)
+    if "-py3-none-" not in path.name or path.name.endswith("-any.whl"):
+        raise AssertionError(
+            "Expected an interpreter-independent native wheel: " + path.name
+        )
     with zipfile.ZipFile(str(path)) as archive:
         metadata_names = [
             name for name in archive.namelist() if name.endswith(".dist-info/METADATA")
@@ -21,6 +23,20 @@ def check(path: Path) -> None:
         metadata = Parser().parsestr(archive.read(metadata_names[0]).decode("utf-8"))
         if metadata["Requires-Python"] != ">=3.7":
             raise AssertionError("Wheel metadata must support Python 3.7")
+        libraries = [
+            name
+            for name in archive.namelist()
+            if name
+            in (
+                "sidecarkit/_native.dll",
+                "sidecarkit/_native.so",
+                "sidecarkit/_native.dylib",
+            )
+        ]
+        if len(libraries) != 1:
+            raise AssertionError("Expected exactly one bundled C ABI library")
+        if metadata.get_all("Requires-Dist"):
+            raise AssertionError("Python runtime must use only the standard library")
         for name in archive.namelist():
             if name.endswith(".py"):
                 source = archive.read(name).decode("utf-8")
@@ -28,7 +44,7 @@ def check(path: Path) -> None:
                     ast.parse(source, filename=name, feature_version=7)
                 else:
                     ast.parse(source, filename=name)
-    print("Verified Python 3.7 stable-ABI wheel: " + path.name)
+    print("Verified Python 3.7 C ABI wheel: " + path.name)
 
 
 if __name__ == "__main__":

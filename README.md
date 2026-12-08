@@ -22,16 +22,21 @@ Designed as a zero-async-runtime, zero-business-coupling foundation for local de
 | :--- | :--- | :--- |
 | **Rust (Core)** | `crates/sidecarkit` | Pure Rust + `ipckit` (`crates.io/crates/sidecarkit`) |
 | **C / C++17** | `crates/sidecarkit-ffi` + `bindings/cpp` | Stable C ABI (`sidecarkit.h`) + header-only RAII `sidecarkit.hpp` |
-| **Python** | `crates/sidecarkit-py` + `python/sidecarkit` | CPython 3.7+; PyO3 (`abi3-py37`) + maturin |
+| **Python** | `crates/sidecarkit-ffi` + `python/sidecarkit` | Python 3.7+; standard-library `ctypes` over the shared C ABI |
 | **Node.js / TS** | `crates/sidecarkit-node` | `napi-rs` native addon (`@loonghao/sidecarkit`) |
 | **Go** | `bindings/go` | Zero-cgo pure-Go wire-compatible SDK (`go get github.com/loonghao/sidecarkit/bindings/go`) |
 
 ## Python compatibility
 
-Python wheels use the CPython 3.7 stable ABI, including Maya's Python 3.7
-environment. PyO3 is pinned to 0.28.3 because 0.29 removed that interpreter
-version. CI installs and tests built wheels on Python 3.7 and modern CPython;
+Python wheels bundle the shared C ABI library and use standard-library `ctypes`,
+including in Maya's Python 3.7 environment. They do not link to CPython or depend
+on PyO3. Wheels use the `py3-none-<platform>` tag with `Requires-Python: >=3.7`.
+CI installs and tests built wheels on Python 3.7 and modern CPython;
 the interpreter floor is checked in wheel metadata as well as source syntax.
+Building from source requires Rust and `vx`; installed wheels have no Python
+runtime dependencies. Existing Python function signatures and result shapes
+are preserved. Runtime queries and `close()` serialize access to native handles;
+context exit and garbage collection both release the lease.
 Host SDK operations still belong on the application's owner thread: sidecar
 supervision does not change Maya or Unreal thread affinity.
 

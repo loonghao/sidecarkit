@@ -1,0 +1,6 @@
+include Cargo.toml LICENSE-MIT LICENSE-APACHE
+include setup.py justfile
+recursive-include crates *.toml *.rs *.h *.md
+recursive-include python *.py
+recursive-include scripts *.py
+global-exclude __pycache__ *.py[cod]
