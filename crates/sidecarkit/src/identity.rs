@@ -342,6 +342,12 @@ pub enum AdminCommand {
         reason: ShutdownReason,
         drain_timeout_ms: u64,
     },
+    /// Ask an already-running same-version desktop/daemon peer to focus its window or handle an activation payload.
+    Wakeup {
+        token: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        payload: Option<String>,
+    },
 }
 
 impl AdminCommand {
@@ -371,6 +377,8 @@ pub enum AdminReply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
+    /// Reply acknowledging a [`AdminCommand::Wakeup`] request.
+    WakeupAck { token: u64, accepted: bool },
     /// Protocol or dispatch error.
     Error { token: u64, message: String },
 }

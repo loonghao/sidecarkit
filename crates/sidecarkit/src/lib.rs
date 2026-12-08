@@ -30,6 +30,7 @@ pub mod error;
 pub mod guardian;
 pub mod identity;
 pub mod lock;
+pub mod process_tree;
 pub mod self_update;
 pub mod test_guard;
 pub mod testkit;
@@ -59,6 +60,10 @@ pub use lock::{
     acquire_instance_lock_with_timeout, acquire_spawn_lock, read_lease_record,
     try_acquire_instance_lock, write_lease_record, InstanceLockGuard, SpawnLockGuard,
 };
+pub use process_tree::{
+    terminate_process_tree, GroupShutdownReport, ManagedSidecarEntry, ManagedSidecarGroup,
+    ProcessTreeGuard, WINDOWS_CREATE_BREAKAWAY_FROM_JOB, WINDOWS_CREATE_NO_WINDOW,
+};
 #[cfg(feature = "http-update")]
 pub use self_update::{download_and_apply_artifact, fetch_manifest};
 pub use self_update::{
@@ -69,7 +74,9 @@ pub use test_guard::{
     evaluate_suppression, evaluate_suppression_with, EnvSource, MapEnv, ProcessEnv, SidecarMode,
     SuppressionReason, SuppressionReport,
 };
-pub use transport::{ControlServer, ControlTransport, IpcKitControlTransport, ShutdownSignal};
+pub use transport::{
+    ControlServer, ControlTransport, IpcKitControlTransport, ShutdownSignal, WakeupCallback,
+};
 
 /// High-level bootstrap outcome for a sidecar daemon process using [`SidecarRuntime::start`].
 pub enum BootstrapOutcome {
@@ -97,6 +104,16 @@ impl SidecarRuntime {
     /// needed), clean up any leftover `.old` self-update binary, and start the
     /// `ipckit` control-plane server.
     pub fn start(spec: ServiceSpec, policy: &ElectionPolicy) -> Result<BootstrapOutcome> {
+        Self::start_with_wakeup(spec, policy, None)
+    }
+
+    /// Perform single-instance election and start the control server with an optional
+    /// [`WakeupCallback`] invoked whenever an adopted second instance sends `Wakeup`.
+    pub fn start_with_wakeup(
+        spec: ServiceSpec,
+        policy: &ElectionPolicy,
+        on_wakeup: Option<WakeupCallback>,
+    ) -> Result<BootstrapOutcome> {
         if let Ok(exe) = std::env::current_exe() {
             let _ = AtomicBinarySwap::cleanup_old(&exe);
         }
@@ -110,8 +127,12 @@ impl SidecarRuntime {
                 lease,
             } => {
                 let signal = ShutdownSignal::new();
-                let control_server =
-                    ControlServer::start(&layout.control_endpoint, lease.identity.clone(), signal)?;
+                let control_server = ControlServer::start_with_wakeup(
+                    &layout.control_endpoint,
+                    lease.identity.clone(),
+                    signal,
+                    on_wakeup,
+                )?;
                 Ok(BootstrapOutcome::Running(Box::new(Self {
                     spec,
                     layout,
@@ -129,8 +150,12 @@ impl SidecarRuntime {
                 ..
             } => {
                 let signal = ShutdownSignal::new();
-                let control_server =
-                    ControlServer::start(&layout.control_endpoint, lease.identity.clone(), signal)?;
+                let control_server = ControlServer::start_with_wakeup(
+                    &layout.control_endpoint,
+                    lease.identity.clone(),
+                    signal,
+                    on_wakeup,
+                )?;
                 Ok(BootstrapOutcome::Running(Box::new(Self {
                     spec,
                     layout,
