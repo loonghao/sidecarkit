@@ -2,6 +2,22 @@
 
 All notable changes to `sidecarkit` will be documented in this file.
 
+## [0.2.0](https://github.com/loonghao/sidecarkit/compare/v0.1.0...v0.2.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* refactor into multi-language workspace (Rust + http-update, C/C++17 FFI, Python PyO3, Node napi-rs, pure Go)
+
+### Features
+
+* refactor into multi-language workspace (Rust + http-update, C/C++17 FFI, Python PyO3, Node napi-rs, pure Go) ([f0a803d](https://github.com/loonghao/sidecarkit/commit/f0a803ddf94f1bd045302d616b4245324fc59c35))
+
+
+### Bug Fixes
+
+* **ci:** use simple release-please strategy for Cargo workspace ([#6](https://github.com/loonghao/sidecarkit/issues/6)) ([f74ec41](https://github.com/loonghao/sidecarkit/commit/f74ec412e6aa5287b686b2d563ca787e16e1f7d1))
+
 ## [0.1.0] - 2026-12-08
 
 ### Features
