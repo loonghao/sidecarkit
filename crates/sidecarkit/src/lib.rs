@@ -24,6 +24,7 @@
 //! - **Deterministic testkit** ([`testkit`]): in-memory transport & process
 //!   terminator mocks for zero-flakiness downstream unit tests.
 
+pub mod auto_update;
 pub mod election;
 pub mod error;
 pub mod guardian;
@@ -34,6 +35,13 @@ pub mod test_guard;
 pub mod testkit;
 pub mod transport;
 
+#[cfg(feature = "http-update")]
+pub use auto_update::HttpArtifactDownloader;
+pub use auto_update::{
+    apply_verify_and_takeover, apply_verify_and_takeover_with, current_target_triple,
+    parse_sha256_for_asset, ArtifactDownloader, AutoUpdateConfig, AutoUpdateOutcome, AutoUpdater,
+    BinaryVerifier, ProcessBinaryVerifier, ReleaseSource, ENV_NO_AUTO_UPDATE,
+};
 pub use election::{
     compare_peers, elect_single_instance, elect_single_instance_with, ElectionOutcome,
     ElectionPolicy, OsProcessTerminator, PeerComparison, ProcessTerminator,
