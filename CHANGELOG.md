@@ -2,6 +2,13 @@
 
 All notable changes to `sidecarkit` will be documented in this file.
 
+## [0.2.3](https://github.com/loonghao/sidecarkit/compare/v0.2.2...v0.2.3) (2026-12-08)
+
+
+### Features
+
+* **watchdog:** add OwnerWatchdog, IdleReaper, and PidLeaseTracker to prevent orphan mcp-server leaks ([#11](https://github.com/loonghao/sidecarkit/issues/11)) ([7a8209f](https://github.com/loonghao/sidecarkit/commit/7a8209fdbbc2247d2cfe38c4c53622eee14e5fca))
+
 ## [0.2.2](https://github.com/loonghao/sidecarkit/compare/v0.2.1...v0.2.2) (2026-12-08)
 
 
