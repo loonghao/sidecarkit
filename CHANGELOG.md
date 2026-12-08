@@ -2,6 +2,21 @@
 
 All notable changes to `sidecarkit` will be documented in this file.
 
+## [0.3.1](https://github.com/loonghao/sidecarkit/compare/v0.3.0...v0.3.1) (2026-12-08)
+
+
+### Features
+
+* support Python 3.7 stable ABI wheels ([44b1a11](https://github.com/loonghao/sidecarkit/commit/44b1a11315d589a2d69869db4c7d207781dc0a81))
+
+
+### Bug Fixes
+
+* keep the C library distinct from Python modules ([cf451cf](https://github.com/loonghao/sidecarkit/commit/cf451cffed513aad62bab4bd6b66d4cad3b8c3c1))
+* match macOS wheel tags to native architecture ([b1ba7e0](https://github.com/loonghao/sidecarkit/commit/b1ba7e0ca50ac46847e512151d0a6f4430abb1b7))
+* remove vulnerable PyO3 dependency from Python wheels ([99d72e9](https://github.com/loonghao/sidecarkit/commit/99d72e9e18712796ed2687bb47c7f681eae18681))
+* replace the retired macOS CI runner ([6a1921a](https://github.com/loonghao/sidecarkit/commit/6a1921a6196cf3288c96f5128203ee23bb2d8db0))
+
 ## [0.3.0](https://github.com/loonghao/sidecarkit/compare/v0.2.3...v0.3.0) (2026-12-08)
 
 

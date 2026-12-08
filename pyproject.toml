@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sidecarkit"
-version = "0.3.0"
+version = "0.3.1"
 description = "Cross-platform local sidecar/daemon lifecycle SDK built on ipckit (Python bindings)."
 readme = "README.md"
 license = { text = "MIT OR Apache-2.0" }
