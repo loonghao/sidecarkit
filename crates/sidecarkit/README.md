@@ -22,7 +22,7 @@ Designed as a zero-async-runtime, zero-business-coupling foundation for local de
 | :--- | :--- | :--- |
 | **Rust (Core)** | `crates/sidecarkit` | Pure Rust + `ipckit` (`crates.io/crates/sidecarkit`) |
 | **C / C++17** | `crates/sidecarkit-ffi` + `bindings/cpp` | Stable C ABI (`sidecarkit.h`) + header-only RAII `sidecarkit.hpp` |
-| **Python** | `crates/sidecarkit-py` + `python/sidecarkit` | PyO3 (`abi3-py38`) + maturin |
+| **Python** | `crates/sidecarkit-ffi` + `python/sidecarkit` | Python 3.7+; standard-library `ctypes` over the shared C ABI |
 | **Node.js / TS** | `crates/sidecarkit-node` | `napi-rs` native addon (`@loonghao/sidecarkit`) |
 | **Go** | `bindings/go` | Zero-cgo pure-Go wire-compatible SDK (`go get github.com/loonghao/sidecarkit/bindings/go`) |
 

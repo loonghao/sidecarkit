@@ -73,19 +73,26 @@ jobs:
       matrix:
         os: [ubuntu-22.04, windows-latest]
         python: ['3.7', '3.12']
+        include:
+          - os: macos-14
+            python: '3.12'
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - uses: loonghao/vx@vx-v0.9.39
+        with:
+          version: '0.9.39'
+          github-token: ${{ github.token }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build and verify a Python 3.7 stable-ABI wheel
+      - name: Build and verify the interpreter-independent C ABI wheel
         shell: bash
         run: |
-          python -m pip install --upgrade pip maturin
-          maturin build --release --out dist --interpreter python
+          python -m pip install --upgrade pip build
+          python -m build
           python scripts/check_python_wheel.py dist/*.whl
           python -m pip install --no-deps dist/*.whl
           python -m unittest discover -s python/tests -v

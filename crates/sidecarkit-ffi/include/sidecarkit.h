@@ -27,6 +27,13 @@ char* sidecarkit_resolve_layout_json(
     uint32_t protocol_major,
     const char* runtime_dir);
 
+char* sidecarkit_resolve_layout_with_endpoint_json(
+    const char* service,
+    const char* version,
+    uint32_t protocol_major,
+    const char* runtime_dir,
+    const char* endpoint_override);
+
 int32_t sidecarkit_runtime_start(
     const char* service,
     const char* version,
@@ -58,6 +65,8 @@ char* sidecarkit_apply_staged_update_json(
 int32_t sidecarkit_rollback_update(
     const char* active_path,
     const char* backup_path);
+
+char* sidecarkit_sha256_file_json(const char* path);
 
 #ifdef __cplusplus
 }

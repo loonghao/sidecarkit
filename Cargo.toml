@@ -3,7 +3,6 @@ resolver = "2"
 members = [
     "crates/sidecarkit",
     "crates/sidecarkit-ffi",
-    "crates/sidecarkit-py",
     "crates/sidecarkit-node",
 ]
 default-members = [

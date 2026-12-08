@@ -1,6 +1,11 @@
 [build-system]
-requires = ["maturin>=1.7,<2.0"]
-build-backend = "maturin"
+requires = [
+    "setuptools>=61,<68; python_version<'3.8'",
+    "setuptools>=68; python_version>='3.8'",
+    "wheel>=0.38,<0.43; python_version<'3.8'",
+    "wheel>=0.43; python_version>='3.8'",
+]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "sidecarkit"
@@ -12,8 +17,6 @@ requires-python = ">=3.7"
 authors = [{ name = "Hal", email = "hal.long@outlook.com" }]
 keywords = ["daemon", "sidecar", "ipc", "keepalive", "lifecycle"]
 
-[tool.maturin]
-manifest-path = "crates/sidecarkit-py/Cargo.toml"
-python-source = "python"
-module-name = "sidecarkit._sidecarkit"
-features = ["pyo3/extension-module"]
+[tool.setuptools.packages.find]
+where = ["python"]
+include = ["sidecarkit*"]
