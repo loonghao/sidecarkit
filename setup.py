@@ -1,6 +1,7 @@
 """Package the shared C ABI without linking to a Python interpreter."""
 
 import json
+import platform
 import shutil
 import subprocess
 from pathlib import Path
@@ -43,7 +44,9 @@ class NativeBuild(build_py):
                 raise RuntimeError("The sidecarkit C ABI build failed")
         if library is None:
             raise RuntimeError("Cargo did not report a sidecarkit shared library")
-        target = Path(self.build_lib) / "sidecarkit" / ("_sidecarkit_ffi" + library.suffix)
+        target = (
+            Path(self.build_lib) / "sidecarkit" / ("_sidecarkit_ffi" + library.suffix)
+        )
         shutil.copy2(str(library), str(target))
 
 
@@ -55,7 +58,11 @@ class NativeDistribution(Distribution):
 class NativeWheel(bdist_wheel):
     def get_tag(self):
         # This library uses the C ABI through ctypes, not the CPython ABI.
-        return "py3", "none", super().get_tag()[2]
+        platform_tag = super().get_tag()[2]
+        if platform_tag.startswith("macosx_") and platform_tag.endswith("_universal2"):
+            # A universal Python does not make Cargo's native library universal.
+            platform_tag = platform_tag[: -len("universal2")] + platform.machine()
+        return "py3", "none", platform_tag
 
 
 setup(
