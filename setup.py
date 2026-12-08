@@ -43,7 +43,7 @@ class NativeBuild(build_py):
                 raise RuntimeError("The sidecarkit C ABI build failed")
         if library is None:
             raise RuntimeError("Cargo did not report a sidecarkit shared library")
-        target = Path(self.build_lib) / "sidecarkit" / ("_native" + library.suffix)
+        target = Path(self.build_lib) / "sidecarkit" / ("_sidecarkit_ffi" + library.suffix)
         shutil.copy2(str(library), str(target))
 
 

@@ -26,14 +26,13 @@ def check(path: Path) -> None:
         libraries = [
             name
             for name in archive.namelist()
-            if name
-            in (
-                "sidecarkit/_native.dll",
-                "sidecarkit/_native.so",
-                "sidecarkit/_native.dylib",
-            )
+            if name.endswith((".dll", ".so", ".dylib", ".pyd"))
         ]
-        if len(libraries) != 1:
+        if len(libraries) != 1 or libraries[0] not in (
+            "sidecarkit/_sidecarkit_ffi.dll",
+            "sidecarkit/_sidecarkit_ffi.so",
+            "sidecarkit/_sidecarkit_ffi.dylib",
+        ):
             raise AssertionError("Expected exactly one bundled C ABI library")
         if metadata.get_all("Requires-Dist"):
             raise AssertionError("Python runtime must use only the standard library")
