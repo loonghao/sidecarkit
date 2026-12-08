@@ -17,6 +17,7 @@ pub struct MockControlTransport {
     peer: Arc<Mutex<Option<PeerIdentity>>>,
     held_lock: Arc<Mutex<Option<InstanceLockGuard>>>,
     shutdown_requests: Arc<Mutex<Vec<ShutdownReason>>>,
+    wakeup_requests: Arc<Mutex<Vec<Option<String>>>>,
     ignore_shutdown: bool,
 }
 
@@ -27,6 +28,7 @@ impl MockControlTransport {
             peer: Arc::new(Mutex::new(Some(peer))),
             held_lock: Arc::new(Mutex::new(lock)),
             shutdown_requests: Arc::new(Mutex::new(Vec::new())),
+            wakeup_requests: Arc::new(Mutex::new(Vec::new())),
             ignore_shutdown: false,
         }
     }
@@ -40,6 +42,11 @@ impl MockControlTransport {
     /// Snapshot of all [`ShutdownReason`] frames received by this mock peer.
     pub fn recorded_shutdowns(&self) -> Vec<ShutdownReason> {
         self.shutdown_requests.lock().unwrap().clone()
+    }
+
+    /// Snapshot of all wakeup payloads received by this mock peer.
+    pub fn recorded_wakeups(&self) -> Vec<Option<String>> {
+        self.wakeup_requests.lock().unwrap().clone()
     }
 
     /// Clone of the lock handle so a [`MockProcessTerminator`] can release it on forced kill.
@@ -67,6 +74,19 @@ impl ControlTransport for MockControlTransport {
         // Release the simulated peer's lock and clear its presence.
         *self.peer.lock().unwrap() = None;
         *self.held_lock.lock().unwrap() = None;
+        Ok(true)
+    }
+
+    fn request_wakeup(
+        &self,
+        _control_endpoint: &str,
+        payload: Option<String>,
+        _io_timeout: Duration,
+    ) -> Result<bool> {
+        if self.peer.lock().unwrap().is_none() {
+            return Ok(false);
+        }
+        self.wakeup_requests.lock().unwrap().push(payload);
         Ok(true)
     }
 }

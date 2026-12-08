@@ -91,27 +91,7 @@ pub struct OsProcessTerminator;
 
 impl ProcessTerminator for OsProcessTerminator {
     fn terminate(&self, peer: &PeerIdentity) -> std::io::Result<bool> {
-        if peer.pid == 0 || peer.pid == std::process::id() {
-            return Ok(false);
-        }
-        #[cfg(windows)]
-        {
-            let status = std::process::Command::new("taskkill")
-                .args(["/PID", &peer.pid.to_string(), "/F"])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()?;
-            Ok(status.success())
-        }
-        #[cfg(not(windows))]
-        {
-            let status = std::process::Command::new("kill")
-                .args(["-TERM", &peer.pid.to_string()])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()?;
-            Ok(status.success())
-        }
+        crate::process_tree::terminate_process_tree(peer.pid)
     }
 }
 

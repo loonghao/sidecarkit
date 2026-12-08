@@ -24,7 +24,20 @@ pub trait ControlTransport: Send + Sync {
         drain_timeout: Duration,
         io_timeout: Duration,
     ) -> Result<bool>;
+
+    /// Send an activation / focus [`AdminCommand::Wakeup`] to an adopted peer.
+    fn request_wakeup(
+        &self,
+        _control_endpoint: &str,
+        _payload: Option<String>,
+        _io_timeout: Duration,
+    ) -> Result<bool> {
+        Ok(false)
+    }
 }
+
+/// Callback invoked on the control listener thread when a peer sends [`AdminCommand::Wakeup`].
+pub type WakeupCallback = Arc<dyn Fn(Option<String>) + Send + Sync>;
 
 /// Real OS control transport backed by [`ipckit::LocalFrameStream`].
 #[derive(Debug, Default)]
@@ -92,6 +105,23 @@ impl ControlTransport for IpcKitControlTransport {
             AdminReply::Error { message, .. } => Err(SidecarError::Transport(message)),
             other => Err(SidecarError::Transport(format!(
                 "unexpected reply to shutdown: {other:?}"
+            ))),
+        }
+    }
+
+    fn request_wakeup(
+        &self,
+        control_endpoint: &str,
+        payload: Option<String>,
+        io_timeout: Duration,
+    ) -> Result<bool> {
+        let token = self.alloc_token();
+        let cmd = AdminCommand::Wakeup { token, payload };
+        match self.roundtrip(control_endpoint, &cmd, io_timeout)? {
+            AdminReply::WakeupAck { token: t, accepted } if t == token => Ok(accepted),
+            AdminReply::Error { message, .. } => Err(SidecarError::Transport(message)),
+            other => Err(SidecarError::Transport(format!(
+                "unexpected reply to wakeup: {other:?}"
             ))),
         }
     }
@@ -172,6 +202,16 @@ impl ControlServer {
         identity: PeerIdentity,
         shutdown_signal: ShutdownSignal,
     ) -> Result<Self> {
+        Self::start_with_wakeup(control_endpoint, identity, shutdown_signal, None)
+    }
+
+    /// Bind `control_endpoint` with an optional [`WakeupCallback`] for single-instance focus/activation.
+    pub fn start_with_wakeup(
+        control_endpoint: impl Into<String>,
+        identity: PeerIdentity,
+        shutdown_signal: ShutdownSignal,
+        on_wakeup: Option<WakeupCallback>,
+    ) -> Result<Self> {
         let endpoint = control_endpoint.into();
         #[cfg(not(windows))]
         {
@@ -218,6 +258,15 @@ impl ControlServer {
                                 accepted: true,
                                 message: Some("shutdown accepted".into()),
                             }
+                        }
+                        Ok(AdminCommand::Wakeup { token, payload }) => {
+                            let accepted = if let Some(ref cb) = on_wakeup {
+                                cb(payload);
+                                true
+                            } else {
+                                false
+                            };
+                            AdminReply::WakeupAck { token, accepted }
                         }
                         Err(err) => AdminReply::Error {
                             token: 0,
@@ -271,5 +320,54 @@ impl ControlServer {
 impl Drop for ControlServer {
     fn drop(&mut self) {
         self.stop_inner();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::ServiceSpec;
+
+    #[test]
+    fn wakeup_callback_roundtrip_over_ipckit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ep = if cfg!(windows) {
+            format!(r"\\.\pipe\sidecarkit-wakeup-test-{}", std::process::id())
+        } else {
+            tmp.path()
+                .join("wakeup-test.sock")
+                .to_string_lossy()
+                .into_owned()
+        };
+        let spec = ServiceSpec::parse("dcc-mcp-desktop", "0.1.3", 1)
+            .unwrap()
+            .with_runtime_dir(tmp.path())
+            .with_endpoint(&ep);
+        let layout = spec.layout();
+        let identity = spec.current_identity();
+        let seen = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let seen_cb = Arc::clone(&seen);
+
+        let srv = ControlServer::start_with_wakeup(
+            &layout.control_endpoint,
+            identity,
+            ShutdownSignal::new(),
+            Some(Arc::new(move |payload| {
+                seen_cb.lock().unwrap().push(payload);
+            })),
+        )
+        .expect("start control server");
+
+        let client = IpcKitControlTransport::new();
+        let accepted = client
+            .request_wakeup(
+                &layout.control_endpoint,
+                Some("show_main".to_string()),
+                Duration::from_secs(1),
+            )
+            .expect("send wakeup");
+        assert!(accepted);
+        assert_eq!(*seen.lock().unwrap(), vec![Some("show_main".to_string())]);
+        srv.stop();
     }
 }

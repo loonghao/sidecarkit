@@ -99,6 +99,7 @@ type AdminCommand struct {
 	Token          uint64          `json:"token"`
 	Reason         json.RawMessage `json:"reason,omitempty"`
 	DrainTimeoutMs uint64          `json:"drain_timeout_ms,omitempty"`
+	Payload        string          `json:"payload,omitempty"`
 }
 
 // AdminReply is the JSONL control-plane response frame shared across languages.
