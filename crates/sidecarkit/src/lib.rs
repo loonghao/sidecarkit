@@ -35,6 +35,7 @@ pub mod self_update;
 pub mod test_guard;
 pub mod testkit;
 pub mod transport;
+pub mod watchdog;
 
 #[cfg(feature = "http-update")]
 pub use auto_update::HttpArtifactDownloader;
@@ -76,6 +77,9 @@ pub use test_guard::{
 };
 pub use transport::{
     ControlServer, ControlTransport, IpcKitControlTransport, ShutdownSignal, WakeupCallback,
+};
+pub use watchdog::{
+    current_parent_pid, is_pid_alive, IdleReaper, IdleTouchHandle, OwnerWatchdog, PidLeaseTracker,
 };
 
 /// High-level bootstrap outcome for a sidecar daemon process using [`SidecarRuntime::start`].

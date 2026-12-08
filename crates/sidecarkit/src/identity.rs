@@ -326,6 +326,8 @@ pub enum ShutdownReason {
     AdminStop,
     /// Service became idle past its configured TTL.
     IdleTimeout,
+    /// Parent or owner process exited (triggered by `OwnerWatchdog`).
+    OwnerExited { owner_pid: u32 },
 }
 
 /// Control-plane commands sent over the JSONL admin channel.
