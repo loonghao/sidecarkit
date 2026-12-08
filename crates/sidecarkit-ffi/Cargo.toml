@@ -1,0 +1,22 @@
+[package]
+name = "sidecarkit-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+description = "Stable C ABI (cdylib/staticlib) for sidecarkit, enabling C, C++17, C#, and dynamic FFI consumers."
+publish = false
+
+[lib]
+name = "sidecarkit_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+serde_json = { workspace = true }
+sidecarkit = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,0 +1,31 @@
+{
+  "name": "@loonghao/sidecarkit",
+  "version": "0.2.0",
+  "description": "Cross-platform local sidecar/daemon lifecycle SDK built on ipckit (Node.js / TypeScript bindings).",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/loonghao/sidecarkit.git",
+    "directory": "crates/sidecarkit-node"
+  },
+  "napi": {
+    "name": "sidecarkit",
+    "triples": {
+      "defaults": true,
+      "additional": [
+        "aarch64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "napi build --platform --release",
+    "build:debug": "napi build --platform"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^2.18.4"
+  }
+}

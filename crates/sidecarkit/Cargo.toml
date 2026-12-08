@@ -1,0 +1,35 @@
+[package]
+name = "sidecarkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+readme = "README.md"
+authors.workspace = true
+description = "Cross-platform local sidecar/daemon lifecycle SDK built on ipckit: protocol-major isolation, SemVer higher-version eviction, guardian keepalive, test-guard auto-suppression, and atomic self-update."
+keywords = ["daemon", "sidecar", "ipc", "keepalive", "lifecycle"]
+categories = ["os", "development-tools", "api-bindings"]
+
+[features]
+default = ["guardian", "eviction", "test-guard", "self-update"]
+guardian = []
+eviction = []
+test-guard = []
+self-update = []
+http-update = ["self-update", "dep:ureq"]
+testkit = []
+
+[dependencies]
+ipckit = { workspace = true }
+semver = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+ureq = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

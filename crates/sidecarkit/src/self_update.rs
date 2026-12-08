@@ -180,6 +180,88 @@ impl AtomicBinarySwap {
             false
         }
     }
+
+    /// Apply a verified staged binary and immediately spawn it detached so the
+    /// newly installed higher version runs single-instance election and evicts
+    /// the older running daemon cleanly.
+    pub fn apply_and_spawn_takeover(
+        active_path: &Path,
+        staged_path: &Path,
+        expected_sha256: &str,
+        takeover_args: &[String],
+    ) -> Result<SwapReceipt> {
+        let receipt = Self::apply_staged(active_path, staged_path, expected_sha256)?;
+        if let Err(err) =
+            crate::guardian::spawn_detached_silent(&receipt.active_path, takeover_args)
+        {
+            let _ = Self::rollback(&receipt);
+            return Err(err);
+        }
+        Ok(receipt)
+    }
+}
+
+/// Fetch a [`ReleaseManifest`] JSON document over HTTPS using blocking `ureq`
+/// (requires the optional `http-update` feature).
+#[cfg(feature = "http-update")]
+pub fn fetch_manifest(manifest_url: &str, timeout: std::time::Duration) -> Result<ReleaseManifest> {
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .build();
+    let agent: ureq::Agent = config.into();
+    let body = agent
+        .get(manifest_url)
+        .call()
+        .map_err(|e| SidecarError::UpdateFailed(format!("fetch manifest {manifest_url}: {e}")))?
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| SidecarError::UpdateFailed(format!("read manifest body: {e}")))?;
+    Ok(serde_json::from_str(&body)?)
+}
+
+/// Download a [`ReleaseArtifact`] to `staged_path`, verify its SHA-256 checksum,
+/// atomically swap it into `active_path`, and optionally spawn it for live takeover
+/// (requires the optional `http-update` feature).
+#[cfg(feature = "http-update")]
+pub fn download_and_apply_artifact(
+    artifact: &ReleaseArtifact,
+    active_path: &Path,
+    staging_dir: &Path,
+    timeout: std::time::Duration,
+    takeover_args: Option<&[String]>,
+) -> Result<SwapReceipt> {
+    fs::create_dir_all(staging_dir)?;
+    let staged_path = staging_dir.join(format!(
+        "update-{}-{}.staged",
+        artifact.version,
+        std::process::id()
+    ));
+
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .build();
+    let agent: ureq::Agent = config.into();
+    let mut response = agent.get(&artifact.download_url).call().map_err(|e| {
+        SidecarError::UpdateFailed(format!("download {}: {e}", artifact.download_url))
+    })?;
+
+    let mut out = fs::File::create(&staged_path)?;
+    std::io::copy(&mut response.body_mut().as_reader(), &mut out)?;
+    drop(out);
+
+    let res = match takeover_args {
+        Some(args) => AtomicBinarySwap::apply_and_spawn_takeover(
+            active_path,
+            &staged_path,
+            &artifact.sha256,
+            args,
+        ),
+        None => AtomicBinarySwap::apply_staged(active_path, &staged_path, &artifact.sha256),
+    };
+    if res.is_err() {
+        let _ = fs::remove_file(&staged_path);
+    }
+    res
 }
 
 fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {

@@ -51,6 +51,8 @@ pub use lock::{
     acquire_instance_lock_with_timeout, acquire_spawn_lock, read_lease_record,
     try_acquire_instance_lock, write_lease_record, InstanceLockGuard, SpawnLockGuard,
 };
+#[cfg(feature = "http-update")]
+pub use self_update::{download_and_apply_artifact, fetch_manifest};
 pub use self_update::{
     sha256_bytes, sha256_file, AtomicBinarySwap, ReleaseArtifact, ReleaseChannel, ReleaseManifest,
     SwapReceipt,

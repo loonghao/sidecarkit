@@ -1,8 +1,8 @@
 # sidecarkit
 
-Cross-platform local sidecar/daemon lifecycle SDK built on [`ipckit`](https://crates.io/crates/ipckit).
+Cross-platform local sidecar/daemon lifecycle SDK built on [`ipckit`](https://crates.io/crates/ipckit), with official bindings for **Rust, C/C++17, Python, Node.js/TypeScript, and Go**.
 
-Designed as a zero-async-runtime, zero-business-coupling foundation for local desktop daemons and tool sidecars such as **dcc-buddy**, **dcc-mcp-server**, **dcc-cua**, and custom developer tools.
+Designed as a zero-async-runtime, zero-business-coupling foundation for local desktop daemons and tool sidecars such as **dcc-buddy**, **dcc-mcp-server**, **cuemesh / dcc-cua**, **rft**, and custom developer tools.
 
 ## Features
 
@@ -11,12 +11,22 @@ Designed as a zero-async-runtime, zero-business-coupling foundation for local de
   - `local < peer` → `YieldToNewer` (never downgrades a running daemon).
   - `local == peer` → `Adopted` (optional `dev_takeover` replaces on `exe_hash` mismatch).
   - `local > peer` → sends `AdminCommand::Shutdown { reason: EvictedByNewer }`, waits for graceful drain + lock release, enforces anti-flapping cooldown, and supports optional verified zombie PID fallback.
-- **Guardian Keepalive Supervisor**: Exponential backoff restart, crash-loop circuit breaker, `EXIT_EVICTED (42)` non-resurrection semantics (so an old guardian never revives an evicted old daemon), and thundering-herd-safe `ensure_running()` with `spawn.lock`.
-- **Test / CI / Headless Auto-Suppression (`test_guard`)**: Automatically suppresses desktop sidecars in `CI`, `pytest`, `cargo test`, `nextest`, `playwright`, `vitest`, `jest`, and headless OS sessions, with explicit override via `SIDECARKIT_MODE=force` or `{SERVICE_PREFIX}_MODE=force`.
-- **Safe Self-Update Primitives (`self_update`)**: Release manifest SemVer & protocol-major filtering, pure-Rust SHA-256 verification, cross-platform atomic binary swap (`.exe -> .exe.old` on Windows), and instant rollback.
+- **Guardian Keepalive Supervisor**: Exponential backoff restart, crash-loop circuit breaker, `EXIT_EVICTED (42)` non-resurrection semantics, and thundering-herd-safe `ensure_running()` with `spawn.lock`.
+- **Test / CI / Headless Auto-Suppression (`test_guard`)**: Automatically suppresses desktop sidecars in `CI`, `pytest`, `cargo test`, `nextest`, `playwright`, `vitest`, `jest`, and headless OS sessions, overridable via `SIDECARKIT_MODE=force` or `{SERVICE_PREFIX}_MODE=force`.
+- **Safe Self-Update (`self_update` + optional `http-update`)**: Release manifest SemVer & protocol-major filtering, pure-Rust SHA-256 verification, cross-platform atomic binary swap (`.exe -> .exe.old` on Windows), instant rollback, and optional `ureq`-based download + takeover launch.
 - **Deterministic Testkit (`testkit`)**: In-memory transport & process-terminator mocks for zero-flakiness downstream unit tests.
 
-## Quick Start
+## Multi-Language Bindings
+
+| Language | Location | Tech Stack |
+| :--- | :--- | :--- |
+| **Rust (Core)** | `crates/sidecarkit` | Pure Rust + `ipckit` (`crates.io/crates/sidecarkit`) |
+| **C / C++17** | `crates/sidecarkit-ffi` + `bindings/cpp` | Stable C ABI (`sidecarkit.h`) + header-only RAII `sidecarkit.hpp` |
+| **Python** | `crates/sidecarkit-py` + `python/sidecarkit` | PyO3 (`abi3-py38`) + maturin |
+| **Node.js / TS** | `crates/sidecarkit-node` | `napi-rs` native addon (`@loonghao/sidecarkit`) |
+| **Go** | `bindings/go` | Zero-cgo pure-Go wire-compatible SDK (`go get github.com/loonghao/sidecarkit/bindings/go`) |
+
+## Quick Start (Rust)
 
 ```rust
 use sidecarkit::{
@@ -24,8 +34,7 @@ use sidecarkit::{
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let report = evaluate_suppression(Some("DCC_BUDDY"));
-    if report.is_suppressed() {
+    if evaluate_suppression(Some("DCC_BUDDY")).is_suppressed() {
         return Ok(());
     }
 
