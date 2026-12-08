@@ -1,7 +1,10 @@
 //! Control-plane IPC transport backed by `ipckit` (`LocalFrameStream` / `LocalFrameListener`).
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::task::{Context, Poll, Waker};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -127,11 +130,27 @@ impl ControlTransport for IpcKitControlTransport {
     }
 }
 
+#[derive(Debug, Default)]
+struct ShutdownState {
+    reason: Option<ShutdownReason>,
+    wakers: Vec<Waker>,
+}
+
+#[derive(Debug)]
+struct ShutdownInner {
+    triggered: AtomicBool,
+    state: Mutex<ShutdownState>,
+    condvar: Condvar,
+}
+
 /// Shared shutdown signal observed by the host daemon loop.
+///
+/// Supports both zero-dependency async waiting ([`ShutdownSignal::wait`], compatible
+/// with `tokio`, `async-std`, `smol`, or any Rust executor) and synchronous blocking
+/// waiting ([`ShutdownSignal::wait_blocking`]).
 #[derive(Debug, Clone)]
 pub struct ShutdownSignal {
-    triggered: Arc<AtomicBool>,
-    reason: Arc<Mutex<Option<ShutdownReason>>>,
+    inner: Arc<ShutdownInner>,
 }
 
 impl Default for ShutdownSignal {
@@ -143,20 +162,23 @@ impl Default for ShutdownSignal {
 impl ShutdownSignal {
     pub fn new() -> Self {
         Self {
-            triggered: Arc::new(AtomicBool::new(false)),
-            reason: Arc::new(Mutex::new(None)),
+            inner: Arc::new(ShutdownInner {
+                triggered: AtomicBool::new(false),
+                state: Mutex::new(ShutdownState::default()),
+                condvar: Condvar::new(),
+            }),
         }
     }
 
     /// Returns `true` once a shutdown request (eviction, admin stop, etc.) has arrived.
     #[inline]
     pub fn is_triggered(&self) -> bool {
-        self.triggered.load(Ordering::Acquire)
+        self.inner.triggered.load(Ordering::Acquire)
     }
 
     /// Returns the recorded [`ShutdownReason`], if triggered.
     pub fn reason(&self) -> Option<ShutdownReason> {
-        self.reason.lock().ok().and_then(|g| g.clone())
+        self.inner.state.lock().ok().and_then(|g| g.reason.clone())
     }
 
     /// Recommended process exit code for the recorded shutdown reason.
@@ -174,12 +196,75 @@ impl ShutdownSignal {
 
     /// Programmatically trigger shutdown with `reason`.
     pub fn trigger(&self, reason: ShutdownReason) {
-        if let Ok(mut guard) = self.reason.lock() {
-            if guard.is_none() {
-                *guard = Some(reason);
+        let wakers = if let Ok(mut guard) = self.inner.state.lock() {
+            if guard.reason.is_none() {
+                guard.reason = Some(reason);
             }
+            std::mem::take(&mut guard.wakers)
+        } else {
+            Vec::new()
+        };
+        self.inner.triggered.store(true, Ordering::Release);
+        self.inner.condvar.notify_all();
+        for waker in wakers {
+            waker.wake();
         }
-        self.triggered.store(true, Ordering::Release);
+    }
+
+    /// Return a `Future` that resolves with the [`ShutdownReason`] once triggered.
+    ///
+    /// Works on any async runtime (`tokio::select!`, `async-std`, `smol`, etc.)
+    /// with zero runtime dependencies.
+    pub fn wait(&self) -> ShutdownFuture {
+        ShutdownFuture {
+            signal: self.clone(),
+        }
+    }
+
+    /// Block the current OS thread until shutdown is triggered and return its reason.
+    pub fn wait_blocking(&self) -> ShutdownReason {
+        let mut guard = self
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while !self.inner.triggered.load(Ordering::Acquire) {
+            guard = self
+                .inner
+                .condvar
+                .wait(guard)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        guard.reason.clone().unwrap_or(ShutdownReason::AdminStop)
+    }
+}
+
+/// Future returned by [`ShutdownSignal::wait`] and [`crate::SidecarRuntime::shutdown`].
+#[derive(Debug, Clone)]
+pub struct ShutdownFuture {
+    signal: ShutdownSignal,
+}
+
+impl Future for ShutdownFuture {
+    type Output = ShutdownReason;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        if self.signal.is_triggered() {
+            return Poll::Ready(self.signal.reason().unwrap_or(ShutdownReason::AdminStop));
+        }
+        let mut guard = self
+            .signal
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.signal.is_triggered() {
+            return Poll::Ready(guard.reason.clone().unwrap_or(ShutdownReason::AdminStop));
+        }
+        if !guard.wakers.iter().any(|w| w.will_wake(cx.waker())) {
+            guard.wakers.push(cx.waker().clone());
+        }
+        Poll::Pending
     }
 }
 
