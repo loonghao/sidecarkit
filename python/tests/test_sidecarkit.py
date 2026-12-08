@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,34 @@ import sidecarkit
 
 
 class TestSidecarKitPython(unittest.TestCase):
+    def test_native_extension_is_loaded(self) -> None:
+        from sidecarkit import _sidecarkit
+
+        self.assertTrue(str(_sidecarkit.__file__).endswith((".pyd", ".so")))
+        self.assertGreaterEqual(sys.version_info[:2], (3, 7))
+
+    def test_runtime_context_releases_its_lease(self) -> None:
+        previous = os.environ.get("SIDECARKIT_MODE")
+        os.environ["SIDECARKIT_MODE"] = "force"
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                with sidecarkit.SidecarRuntime.start(
+                    "python-native-test", "1.0.0", 1, runtime_dir=tmp
+                ) as runtime:
+                    self.assertTrue(runtime.is_running)
+                    self.assertEqual(runtime.outcome, "running")
+                    self.assertIn("python-native-test-v1", runtime.endpoint)
+                self.assertFalse(runtime.is_running)
+                with sidecarkit.SidecarRuntime.start(
+                    "python-native-test", "1.0.0", 1, runtime_dir=tmp
+                ) as replacement:
+                    self.assertTrue(replacement.is_running)
+        finally:
+            if previous is None:
+                os.environ.pop("SIDECARKIT_MODE", None)
+            else:
+                os.environ["SIDECARKIT_MODE"] = previous
+
     def test_protocol_major_isolation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             v1 = sidecarkit.resolve_layout("dcc-buddy", "1.0.0", 1, runtime_dir=tmp)

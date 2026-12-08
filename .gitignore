@@ -1,6 +1,12 @@
 /target
+/dist
+/.venv
+/.test-env*
 Cargo.lock
 *.old
 *.tmp
 .DS_Store
 Thumbs.db
+
+__pycache__/
+*.py[cod]
