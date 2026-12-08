@@ -22,9 +22,18 @@ Designed as a zero-async-runtime, zero-business-coupling foundation for local de
 | :--- | :--- | :--- |
 | **Rust (Core)** | `crates/sidecarkit` | Pure Rust + `ipckit` (`crates.io/crates/sidecarkit`) |
 | **C / C++17** | `crates/sidecarkit-ffi` + `bindings/cpp` | Stable C ABI (`sidecarkit.h`) + header-only RAII `sidecarkit.hpp` |
-| **Python** | `crates/sidecarkit-py` + `python/sidecarkit` | PyO3 (`abi3-py38`) + maturin |
+| **Python** | `crates/sidecarkit-py` + `python/sidecarkit` | CPython 3.7+; PyO3 (`abi3-py37`) + maturin |
 | **Node.js / TS** | `crates/sidecarkit-node` | `napi-rs` native addon (`@loonghao/sidecarkit`) |
 | **Go** | `bindings/go` | Zero-cgo pure-Go wire-compatible SDK (`go get github.com/loonghao/sidecarkit/bindings/go`) |
+
+## Python compatibility
+
+Python wheels use the CPython 3.7 stable ABI, including Maya's Python 3.7
+environment. PyO3 is pinned to 0.28.3 because 0.29 removed that interpreter
+version. CI installs and tests built wheels on Python 3.7 and modern CPython;
+the interpreter floor is checked in wheel metadata as well as source syntax.
+Host SDK operations still belong on the application's owner thread: sidecar
+supervision does not change Maya or Unreal thread affinity.
 
 ## Quick Start (Rust — 1–3 Line Ergonomic API)
 

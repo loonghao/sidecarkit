@@ -67,21 +67,27 @@ jobs:
             /tmp/check_sidecarkit.cpp
 
   python:
-    name: Python (PyO3 + maturin)
-    runs-on: ubuntu-latest
+    name: Python ${{ matrix.python }} wheel (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+        python: ['3.7', '3.12']
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build & test Python bindings
+      - name: Build and verify a Python 3.7 stable-ABI wheel
+        shell: bash
         run: |
-          python -m venv .venv
-          source .venv/bin/activate
           python -m pip install --upgrade pip maturin
-          maturin develop
+          maturin build --release --out dist --interpreter python
+          python scripts/check_python_wheel.py dist/*.whl
+          python -m pip install --no-deps dist/*.whl
           python -m unittest discover -s python/tests -v
 
   node:

@@ -1,4 +1,4 @@
-//! Python native extension (`_sidecarkit`) built with PyO3 (`abi3-py38`).
+//! Python native extension (`_sidecarkit`) built with PyO3 (`abi3-py37`).
 
 use std::path::{Path, PathBuf};
 
