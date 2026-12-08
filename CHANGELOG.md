@@ -2,6 +2,17 @@
 
 All notable changes to `sidecarkit` will be documented in this file.
 
+## [0.3.0](https://github.com/loonghao/sidecarkit/compare/v0.2.3...v0.3.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* introduce 1-2 line ergonomic facades (Sidecar, Guardian, watch_parent, is_suppressed, async ShutdownSignal) ([#13](https://github.com/loonghao/sidecarkit/issues/13))
+
+### Features
+
+* introduce 1-2 line ergonomic facades (Sidecar, Guardian, watch_parent, is_suppressed, async ShutdownSignal) ([#13](https://github.com/loonghao/sidecarkit/issues/13)) ([5aa4de4](https://github.com/loonghao/sidecarkit/commit/5aa4de4425715b22c2914fb47cc93e29f83dab8c))
+
 ## [0.2.3](https://github.com/loonghao/sidecarkit/compare/v0.2.2...v0.2.3) (2026-12-08)
 
 
