@@ -206,6 +206,25 @@ pub enum AutoUpdateOutcome {
     RolledBack { attempted: Version, reason: String },
 }
 
+/// A compatible sidecar update ready for the CLI or its owning UI to surface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoUpdateNotice {
+    pub service: String,
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_command: String,
+}
+
+impl std::fmt::Display for AutoUpdateNotice {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            output,
+            "{} update available: v{} -> v{}. Run '{}' to update.",
+            self.service, self.current_version, self.latest_version, self.update_command
+        )
+    }
+}
+
 /// Abstraction for downloading a [`ReleaseArtifact`] into a staged file.
 pub trait ArtifactDownloader: Send + Sync {
     fn download_to(&self, artifact: &ReleaseArtifact, dest: &Path, timeout: Duration)
@@ -337,6 +356,91 @@ impl AutoUpdater {
         Self { config, source }
     }
 
+    /// Check for a compatible release without downloading or replacing a binary.
+    ///
+    /// The result uses a separate cooldown cache, so a notice cannot delay an
+    /// authorized update. Invoke on a background worker when checking from
+    /// an interactive application.
+    pub fn check_notice(&self, update_command: &str) -> Result<Option<AutoUpdateNotice>> {
+        if self.suppression().is_some() {
+            return Ok(None);
+        }
+        let scope = format!(
+            "{}:{}:{}:{}:{:?}:{}:{:?}",
+            self.config.service,
+            self.config.current_version,
+            self.config.current_protocol_major,
+            self.config.target,
+            self.config.channel,
+            self.config.allow_protocol_major_upgrade,
+            self.source
+        );
+        let cache_id = crate::self_update::sha256_bytes(scope.as_bytes());
+        let path = self
+            .config
+            .runtime_dir
+            .join(format!("{cache_id}.update-notice.json"));
+        let now = now_unix_ms();
+        let cache = read_check_cache(&path).filter(|entry| {
+            now.checked_sub(entry.last_checked_unix_ms)
+                .is_some_and(|elapsed| u128::from(elapsed) < self.config.check_interval.as_millis())
+        });
+        let latest = if let Some(cache) = cache {
+            cache.last_seen_version
+        } else {
+            let latest = self
+                .select_artifact()?
+                .map(|artifact| artifact.version.to_string());
+            let _ = write_check_cache(
+                &path,
+                &UpdateCheckCache {
+                    last_checked_unix_ms: now,
+                    last_seen_version: latest.clone(),
+                },
+            );
+            latest
+        };
+        let latest = latest.filter(|version| {
+            Version::parse(version).is_ok_and(|v| v > self.config.current_version)
+        });
+        Ok(latest.map(|version| AutoUpdateNotice {
+            service: self.config.service.clone(),
+            current_version: self.config.current_version.to_string(),
+            latest_version: version,
+            update_command: update_command.to_owned(),
+        }))
+    }
+
+    fn suppression(&self) -> Option<String> {
+        if !self.config.respect_test_guard {
+            return None;
+        }
+        if is_env_truthy(ENV_NO_AUTO_UPDATE) {
+            return Some(format!("{ENV_NO_AUTO_UPDATE}=1"));
+        }
+        if let Some(prefix) = &self.config.env_prefix {
+            let key = format!("{prefix}_NO_AUTO_UPDATE");
+            if is_env_truthy(&key) {
+                return Some(format!("{key}=1"));
+            }
+        }
+        let report = evaluate_suppression(self.config.env_prefix.as_deref());
+        report.is_suppressed().then(|| report.summary())
+    }
+
+    fn select_artifact(&self) -> Result<Option<ReleaseArtifact>> {
+        Ok(self
+            .resolve_manifest()?
+            .select_upgrade(
+                &self.config.current_version,
+                self.config.current_protocol_major,
+                &self.config.target,
+                self.config.channel,
+                self.config.allow_protocol_major_upgrade,
+            )
+            .cloned())
+    }
+
     /// Run the full check → download → SHA-256 verify → atomic swap → verify/rollback
     /// → optional live takeover pipeline using default HTTPS transport (`http-update`).
     #[cfg(feature = "http-update")]
@@ -352,23 +456,8 @@ impl AutoUpdater {
         downloader: &dyn ArtifactDownloader,
         verifier: &dyn BinaryVerifier,
     ) -> Result<AutoUpdateOutcome> {
-        // 1. Respect test_guard and explicit opt-out env vars.
-        if self.config.respect_test_guard {
-            if is_env_truthy(ENV_NO_AUTO_UPDATE) {
-                return Ok(AutoUpdateOutcome::Suppressed(format!(
-                    "{ENV_NO_AUTO_UPDATE}=1"
-                )));
-            }
-            if let Some(ref prefix) = self.config.env_prefix {
-                let key = format!("{prefix}_NO_AUTO_UPDATE");
-                if is_env_truthy(&key) {
-                    return Ok(AutoUpdateOutcome::Suppressed(format!("{key}=1")));
-                }
-            }
-            let report = evaluate_suppression(self.config.env_prefix.as_deref());
-            if report.is_suppressed() {
-                return Ok(AutoUpdateOutcome::Suppressed(report.summary()));
-            }
+        if let Some(reason) = self.suppression() {
+            return Ok(AutoUpdateOutcome::Suppressed(reason));
         }
 
         // 2. Enforce check-interval rate-limit cache.
@@ -387,16 +476,7 @@ impl AutoUpdater {
         }
 
         // 3. Resolve release manifest from source.
-        let manifest = self.resolve_manifest()?;
-        let selected = manifest
-            .select_upgrade(
-                &self.config.current_version,
-                self.config.current_protocol_major,
-                &self.config.target,
-                self.config.channel,
-                self.config.allow_protocol_major_upgrade,
-            )
-            .cloned();
+        let selected = self.select_artifact()?;
 
         let _ = write_check_cache(
             &cache_path,
@@ -745,6 +825,18 @@ mod tests {
         // Clear cache from previous test run.
         let _ = fs::remove_file(cfg_ok.check_cache_path());
         let updater_ok = AutoUpdater::new(cfg_ok, ReleaseSource::StaticManifest(manifest));
+        for _ in 0..2 {
+            let notice = updater_ok
+                .check_notice("dccmcp components ensure dcc-buddy --yes")
+                .unwrap()
+                .unwrap();
+            assert_eq!(notice.latest_version, "0.3.0");
+            assert_eq!(notice.current_version, "0.2.0");
+            assert!(notice
+                .to_string()
+                .contains("dccmcp components ensure dcc-buddy --yes"));
+            assert_eq!(fs::read(&active).unwrap(), b"old-binary-0.2.0");
+        }
         let res_ok = updater_ok
             .check_and_apply_with(
                 &active,

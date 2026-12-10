@@ -41,8 +41,9 @@ pub mod watchdog;
 pub use auto_update::HttpArtifactDownloader;
 pub use auto_update::{
     apply_verify_and_takeover, apply_verify_and_takeover_with, current_target_triple,
-    parse_sha256_for_asset, ArtifactDownloader, AutoUpdateConfig, AutoUpdateOutcome, AutoUpdater,
-    BinaryVerifier, ProcessBinaryVerifier, ReleaseSource, ENV_NO_AUTO_UPDATE,
+    parse_sha256_for_asset, ArtifactDownloader, AutoUpdateConfig, AutoUpdateNotice,
+    AutoUpdateOutcome, AutoUpdater, BinaryVerifier, ProcessBinaryVerifier, ReleaseSource,
+    ENV_NO_AUTO_UPDATE,
 };
 pub use election::{
     compare_peers, elect_single_instance, elect_single_instance_with, ElectionOutcome,

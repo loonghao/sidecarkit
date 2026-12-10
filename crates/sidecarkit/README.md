@@ -16,6 +16,16 @@ Designed as a zero-async-runtime, zero-business-coupling foundation for local de
 - **Safe Self-Update (`self_update` + optional `http-update`)**: Release manifest SemVer & protocol-major filtering, pure-Rust SHA-256 verification, cross-platform atomic binary swap (`.exe -> .exe.old` on Windows), instant rollback, and optional `ureq`-based download + takeover launch.
 - **Deterministic Testkit (`testkit`)**: In-memory transport & process-terminator mocks for zero-flakiness downstream unit tests.
 
+## Surface an update without restarting a sidecar
+
+Call `AutoUpdater::check_notice(update_command)` from a background worker in the
+owning CLI or UI. The optional report carries the installed version, compatible
+release version and the explicit command to show the user. The metadata check
+uses its own cooldown, so the user can authorize an update immediately. The
+daemon and any active sessions stay in place until the owning tool applies the
+update and separately requests takeover.
+
+
 ## Multi-Language Bindings
 
 | Language | Location | Tech Stack |
