@@ -82,7 +82,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - uses: loonghao/vx@vx-v0.9.39
+      - uses: loonghao/vx@vx-v0.9.40
         with:
           version: '0.9.39'
           github-token: ${{ github.token }}
